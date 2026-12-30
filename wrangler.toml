@@ -6,5 +6,4 @@ workers_dev = true
 # Secrets KHÔNG được commit vào repo. Đặt bằng một trong hai cách:
 #   wrangler secret put HMAC_SECRET
 #   wrangler secret put MASTER_TOKEN
-#   wrangler secret put WEB_PASSWORD
 # hoặc Cloudflare Dashboard > Workers & Pages > rophim > Settings > Variables and Secrets.

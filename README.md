@@ -7,7 +7,7 @@ Addon Stremio (v3 protocol) chạy 24/7 trên Cloudflare Workers: catalog, meta,
 - Hỗ trợ cả ID `rophim:...` và IMDb `tt...` (map qua Cinemeta + tìm kiếm RoPhim)
 - Giải mã: URL obfuscation → DOM Hex XOR (`data-cfg`) → AES-256-GCM M3U8 (`#ENC-AESGCM`) → bóc 70 byte header PNG để lộ MPEG-TS
 - Proxy segment có `Range`/`206`, CORS `*`, và whitelist domain chống SSRF
-- Web portal: landing page `/`, dashboard `/?admin=1`, trình tải phụ đề `/sub`
+- Landing page `/`: hướng dẫn cài Stremio/Nuvio, lấy direct link và test phát HLS trên trình duyệt
 
 ## Endpoints chính
 
@@ -24,8 +24,6 @@ Addon Stremio (v3 protocol) chạy 24/7 trên Cloudflare Workers: catalog, meta,
 | `/stream/m3u8/...`, `/stream/segment/...`, `/stream/audio/...`, `/stream/sub/...` | Proxy nội bộ cho HLS |
 | `/stream/play/...` | Link phát trực tiếp, dùng được trong VLC, ExoPlayer, Kodi, IINA |
 | `/:token/...` | Route Stremio có token |
-| `/sub` | Web tải phụ đề (yêu cầu đăng nhập / key) |
-| `/?admin=1` | Dashboard quản trị |
 
 ## Cấu hình Secrets (bắt buộc với bản production)
 
@@ -34,15 +32,13 @@ Worker đọc cấu hình từ biến môi trường / secret:
 | Biến | Ý nghĩa |
 | --- | --- |
 | `HMAC_SECRET` | Secret ký HMAC cho stream URL / session cookie. **Cần đặt** để bật ký số anti-leech. Nếu để trống, addon vẫn chạy nhưng stream URL không được ký. |
-| `MASTER_TOKEN` | Token quản trị (dùng cho route `/:token/...`, `/api/sign-stream`, `/sub?key=...`). Nếu rỗng, các chức năng này bị khoá. |
-| `WEB_PASSWORD` | Mật khẩu đăng nhập dashboard `/?admin=1` và cổng tải phụ đề. Nếu rỗng, đăng nhập bị từ chối (mặc định an toàn). |
+| `MASTER_TOKEN` | Token bí mật tuỳ chọn: dùng cho route `/:token/...` và bypass scraper shield (query `?token=` hoặc header `x-addon-token`). Nếu rỗng, vẫn dùng bình thường không cần token. |
 
 Không commit giá trị secret vào repo. Đặt bằng:
 
 ```bash
 wrangler secret put HMAC_SECRET
 wrangler secret put MASTER_TOKEN
-wrangler secret put WEB_PASSWORD
 ```
 
 ## Deploy
