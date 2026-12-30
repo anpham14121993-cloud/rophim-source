@@ -1,0 +1,38 @@
+{
+  "name": "stremio-rophim",
+  "version": "1.0.0",
+  "description": "RoPhim Stremio & Kodi Addon with On-the-Fly AES-GCM Decryption Proxy and Direct Playable Link for VLC, ExoPlayer, IINA",
+  "main": "index.js",
+  "bin": {
+    "stremio-rophim": "./bin/cli.js",
+    "rophim-direct": "./bin/cli.js"
+  },
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node --watch index.js",
+    "cli": "node bin/cli.js",
+    "test": "node test/test_full_flow.js"
+  },
+  "dependencies": {
+    "axios": "^1.7.9",
+    "cors": "^2.8.5",
+    "express": "^4.21.2"
+  },
+  "engines": {
+    "node": ">=16.0.0"
+  },
+  "keywords": [
+    "stremio",
+    "addon",
+    "rophim",
+    "hls",
+    "m3u8",
+    "aes-gcm",
+    "kodi",
+    "direct-link",
+    "vlc",
+    "exoplayer"
+  ],
+  "author": "Biệt đội Media Streaming & Addon Core Architect - Google DeepMind",
+  "license": "MIT"
+}

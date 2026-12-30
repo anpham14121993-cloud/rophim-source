@@ -1,0 +1,198 @@
+{
+  "id": "community.stremio.rophim",
+  "version": "1.0.1",
+  "name": "RoPhim (Direct 4K)",
+  "description": "Addon RoPhim với công nghệ Streaming Decryption Proxy on-the-fly: Trích xuất Direct Link m3u8 chuẩn mực cho 4K UHD, 1080p FHD, Multi-Audio, phát mượt mà trên VLC, ExoPlayer, Kodi, Stremio, IINA.\n\n📢 Hỗ trợ & Thảo luận: https://t.me/addon_w08",
+  "logo": "https://static.rophim.stream/images/appicon.png",
+  "background": "https://rophim.stream/images/logo.svg",
+  "types": [
+    "movie",
+    "series"
+  ],
+  "catalogs": [
+    {
+      "type": "movie",
+      "id": "rophim_hot",
+      "name": "RoPhim · Đang Thịnh Hành",
+      "extra": [
+        {
+          "name": "search",
+          "isRequired": false
+        },
+        {
+          "name": "genre",
+          "isRequired": false,
+          "options": [
+            "Hành Động",
+            "Cổ Trang",
+            "Tình Cảm",
+            "Kinh Dị",
+            "Viễn Tưởng",
+            "Tâm Lý",
+            "Hài Hước",
+            "Võ Thuật",
+            "Chiến Tranh",
+            "Hoạt Hình",
+            "Học Đường"
+          ]
+        },
+        {
+          "name": "skip",
+          "isRequired": false
+        }
+      ]
+    },
+    {
+      "type": "movie",
+      "id": "rophim_movies",
+      "name": "RoPhim · Phim Lẻ",
+      "extra": [
+        {
+          "name": "search",
+          "isRequired": false
+        },
+        {
+          "name": "genre",
+          "isRequired": false,
+          "options": [
+            "Hành Động",
+            "Cổ Trang",
+            "Tình Cảm",
+            "Kinh Dị",
+            "Viễn Tưởng",
+            "Tâm Lý",
+            "Hài Hước",
+            "Võ Thuật",
+            "Chiến Tranh",
+            "Hoạt Hình",
+            "Học Đường"
+          ]
+        },
+        {
+          "name": "skip",
+          "isRequired": false
+        }
+      ]
+    },
+    {
+      "type": "series",
+      "id": "rophim_series",
+      "name": "RoPhim · Phim Bộ",
+      "extra": [
+        {
+          "name": "search",
+          "isRequired": false
+        },
+        {
+          "name": "genre",
+          "isRequired": false,
+          "options": [
+            "Hành Động",
+            "Cổ Trang",
+            "Tình Cảm",
+            "Kinh Dị",
+            "Viễn Tưởng",
+            "Tâm Lý",
+            "Hài Hước",
+            "Võ Thuật",
+            "Chiến Tranh",
+            "Hoạt Hình",
+            "Học Đường"
+          ]
+        },
+        {
+          "name": "skip",
+          "isRequired": false
+        }
+      ]
+    },
+    {
+      "type": "movie",
+      "id": "rophim_cinema",
+      "name": "RoPhim · Phim Chiếu Rạp",
+      "extra": [
+        {
+          "name": "search",
+          "isRequired": false
+        },
+        {
+          "name": "genre",
+          "isRequired": false,
+          "options": [
+            "Hành Động",
+            "Cổ Trang",
+            "Tình Cảm",
+            "Kinh Dị",
+            "Viễn Tưởng",
+            "Tâm Lý",
+            "Hài Hước",
+            "Võ Thuật",
+            "Chiến Tranh",
+            "Hoạt Hình",
+            "Học Đường"
+          ]
+        },
+        {
+          "name": "skip",
+          "isRequired": false
+        }
+      ]
+    },
+    {
+      "type": "series",
+      "id": "rophim_anime",
+      "name": "RoPhim · Hoạt Hình & Anime",
+      "extra": [
+        {
+          "name": "search",
+          "isRequired": false
+        },
+        {
+          "name": "genre",
+          "isRequired": false,
+          "options": [
+            "Hành Động",
+            "Cổ Trang",
+            "Tình Cảm",
+            "Kinh Dị",
+            "Viễn Tưởng",
+            "Tâm Lý",
+            "Hài Hước",
+            "Võ Thuật",
+            "Chiến Tranh",
+            "Hoạt Hình",
+            "Học Đường"
+          ]
+        },
+        {
+          "name": "skip",
+          "isRequired": false
+        }
+      ]
+    }
+  ],
+  "resources": [
+    "catalog",
+    "meta",
+    "stream",
+    {
+      "name": "subtitles",
+      "types": [
+        "movie",
+        "series"
+      ],
+      "idPrefixes": [
+        "rophim:",
+        "tt"
+      ]
+    }
+  ],
+  "idPrefixes": [
+    "rophim:",
+    "tt"
+  ],
+  "behaviorHints": {
+    "configurable": false,
+    "configurationRequired": false
+  }
+}
