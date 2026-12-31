@@ -1,9 +1,10 @@
 # RoPhim Stremio Addon & Cloudflare Worker (Direct 4K)
 
-Addon Stremio (v3 protocol) chạy 24/7 trên Cloudflare Workers: catalog, meta, stream, phụ đề và proxy giải mã HLS on-the-fly cho RoPhim.
+Addon Stremio (v3 protocol) chạy 24/7 trên Cloudflare Workers: catalog, meta, stream, phụ đề và proxy giải mã HLS on-the-fly cho RoPhim (domain gốc `https://www.rophim.dev`).
 
 - Worker entry: `cloudflare-worker/worker.js` (ES module, không cần dependency)
-- Catalog riêng: `rophim_hot`, `rophim_movies`, `rophim_series`, `rophim_cinema`, `rophim_anime`
+- Catalog đúng theo trang `www.rophim.dev`, gồm 2 catalog: **Phim Lẻ** (`rophim_movies`, type=1) và **Phim Bộ** (`rophim_series`, type=2)
+- Lấy đủ server **Vietsub** (Phụ đề) và **Lồng tiếng** (kèm Thuyết minh nếu nguồn có), tách riêng từng server/chất lượng
 - Hỗ trợ cả ID `rophim:...` và IMDb `tt...` (map qua Cinemeta + tìm kiếm RoPhim)
 - Giải mã: URL obfuscation → DOM Hex XOR (`data-cfg`) → AES-256-GCM M3U8 (`#ENC-AESGCM`) → bóc 70 byte header PNG để lộ MPEG-TS
 - Proxy segment có `Range`/`206`, CORS `*`, và whitelist domain chống SSRF
@@ -15,12 +16,13 @@ Addon Stremio (v3 protocol) chạy 24/7 trên Cloudflare Workers: catalog, meta,
 | --- | --- |
 | `/health` | Health check |
 | `/manifest.json` | Stremio manifest |
-| `/catalog/:type/:id.json` | Catalog (`rophim_hot`, `rophim_movies`, `rophim_series`, `rophim_cinema`, `rophim_anime`) |
+| `/catalog/movie/rophim_movies.json` | Catalog Phim Lẻ (theo trang `/phim-le`) |
+| `/catalog/series/rophim_series.json` | Catalog Phim Bộ (theo trang `/phim-bo`) |
 | `/catalog/:type/:id/search=...&skip=...&genre=...json` | Tìm kiếm / lọc |
 | `/meta/:type/:id.json` | Meta phim/bộ |
-| `/stream/:type/:id.json` | Danh sách luồng (4K / 1080p / Auto HLS) |
+| `/stream/:type/:id.json` | Danh sách luồng: từng server Vietsub / Lồng tiếng (4K / 1080p / Auto HLS) |
 | `/subtitles/:type/:id.json` | Danh sách phụ đề |
-| `/stream/play/:id/:season/:episode/:quality/playlist.m3u8` | Direct playable M3U8 |
+| `/stream/play/:id/:season/:episode/:quality/playlist.m3u8?ver=1` | Direct playable M3U8 (`ver=1` Vietsub, `ver=2` Lồng tiếng, ...) |
 | `/stream/m3u8/...`, `/stream/segment/...`, `/stream/audio/...`, `/stream/sub/...` | Proxy nội bộ cho HLS |
 | `/stream/play/...` | Link phát trực tiếp, dùng được trong VLC, ExoPlayer, Kodi, IINA |
 | `/:token/...` | Route Stremio có token |
@@ -31,7 +33,7 @@ Worker đọc cấu hình từ biến môi trường / secret:
 
 | Biến | Ý nghĩa |
 | --- | --- |
-| `HMAC_SECRET` | Secret ký HMAC cho stream URL / session cookie. **Cần đặt** để bật ký số anti-leech. Nếu để trống, addon vẫn chạy nhưng stream URL không được ký. |
+| `HMAC_SECRET` | Secret ký HMAC cho stream URL. **Cần đặt** để bật ký số anti-leech. Nếu để trống, addon vẫn chạy nhưng stream URL không được ký. |
 | `MASTER_TOKEN` | Token bí mật tuỳ chọn: dùng cho route `/:token/...` và bypass scraper shield (query `?token=` hoặc header `x-addon-token`). Nếu rỗng, vẫn dùng bình thường không cần token. |
 
 Không commit giá trị secret vào repo. Đặt bằng:
@@ -61,7 +63,7 @@ Cài vào Stremio: dùng URL `https://<worker-name>.<subdomain>.workers.dev/mani
 node scripts/smoke-test.mjs https://<worker-name>.<subdomain>.workers.dev
 ```
 
-Script kiểm tra lần lượt: health, manifest, catalog, search, meta, stream, chuỗi playback đầy đủ (master → variant → segment) và xác nhận magic bytes MPEG-TS `0x47` tại offset `0`, `188`, `376`; ngoài ra kiểm tra chặn SSRF và trang chủ.
+Script kiểm tra lần lượt: health, manifest (đúng 2 catalog Phim Lẻ + Phim Bộ), catalog, search, meta, stream đủ server Vietsub + Lồng tiếng, chuỗi playback đầy đủ cho cả 2 server (master → variant → segment) và xác nhận magic bytes MPEG-TS `0x47` tại offset `0`, `188`, `376`; ngoài ra kiểm tra chặn SSRF và trang chủ.
 
 ## Cấu trúc thư mục
 

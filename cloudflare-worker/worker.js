@@ -14,6 +14,7 @@
  * ═══════════════════════════════════════════════════════════════════════════════
  */
 
+const SITE_BASE = 'https://www.rophim.dev';
 const BASE_API = 'https://api.rophim.stream/api/v1';
 const STATIC_BASE = 'https://static.rophim.stream';
 const TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p/w500';
@@ -99,23 +100,13 @@ function resolveGenre(genre) {
 
 const MANIFEST = {
   id: 'community.stremio.rophim',
-  version: '1.0.1',
+  version: '1.1.0',
   name: 'RoPhim (Direct 4K)',
-  description: 'Addon RoPhim Serverless 24/7 trên Cloudflare Edge: Trích xuất Direct Link 4K UHD, 1080p FHD, Multi-Audio, giải mã on-the-fly phát mượt mà trên iPhone, iPad, Apple TV, Android TV, VLC, Kodi, Stremio.\n\n📢 Hỗ trợ & Thảo luận: https://t.me/addon_w08',
-  logo: 'https://rophim.stream/images/logo.svg',
-  background: 'https://rophim.stream/images/logo.svg',
+  description: 'Addon RoPhim Serverless 24/7 trên Cloudflare Edge (www.rophim.dev): Trích xuất Direct Link 4K UHD, 1080p FHD, đầy đủ server Vietsub & Lồng tiếng, giải mã on-the-fly phát mượt mà trên iPhone, iPad, Apple TV, Android TV, VLC, Kodi, Stremio.\n\n📢 Hỗ trợ & Thảo luận: https://t.me/addon_w08',
+  logo: 'https://www.rophim.dev/images/logo.svg',
+  background: 'https://www.rophim.dev/images/logo.svg',
   types: ['movie', 'series'],
   catalogs: [
-    {
-      type: 'movie',
-      id: 'rophim_hot',
-      name: 'RoPhim · Đang Thịnh Hành',
-      extra: [
-        { name: 'search', isRequired: false },
-        { name: 'genre', isRequired: false, options: GENRES },
-        { name: 'skip', isRequired: false }
-      ]
-    },
     {
       type: 'movie',
       id: 'rophim_movies',
@@ -130,26 +121,6 @@ const MANIFEST = {
       type: 'series',
       id: 'rophim_series',
       name: 'RoPhim · Phim Bộ',
-      extra: [
-        { name: 'search', isRequired: false },
-        { name: 'genre', isRequired: false, options: GENRES },
-        { name: 'skip', isRequired: false }
-      ]
-    },
-    {
-      type: 'movie',
-      id: 'rophim_cinema',
-      name: 'RoPhim · Phim Chiếu Rạp',
-      extra: [
-        { name: 'search', isRequired: false },
-        { name: 'genre', isRequired: false, options: GENRES },
-        { name: 'skip', isRequired: false }
-      ]
-    },
-    {
-      type: 'series',
-      id: 'rophim_anime',
-      name: 'RoPhim · Hoạt Hình & Anime',
       extra: [
         { name: 'search', isRequired: false },
         { name: 'genre', isRequired: false, options: GENRES },
@@ -176,6 +147,8 @@ const MANIFEST = {
 
 // ── Anti-SSRF Whitelist ───────────────────────────────────────────────────────
 const ALLOWED_DOMAINS = [
+  'rophim.dev',
+  'www.rophim.dev',
   'canthocdn.rophim.stream',
   'api.rophim.stream',
   'rophim.stream',
@@ -229,13 +202,49 @@ function base64ToBytes(b64) {
 
 function hexXorDecrypt(hexStr, keyStr) {
   if (!hexStr || !keyStr) return '';
-  let res = '';
+  const bytes = new Uint8Array(Math.floor(hexStr.length / 2));
   for (let i = 0; i < hexStr.length; i += 2) {
     const byteVal = parseInt(hexStr.substr(i, 2), 16);
     const keyChar = keyStr.charCodeAt(Math.floor(i / 2) % keyStr.length);
-    res += String.fromCharCode(byteVal ^ keyChar);
+    bytes[i / 2] = byteVal ^ keyChar;
   }
-  return res;
+  try {
+    return new TextDecoder('utf-8').decode(bytes);
+  } catch (_) {
+    let res = '';
+    for (const b of bytes) res += String.fromCharCode(b);
+    return res;
+  }
+}
+
+// ── RoPhim Server Versions (Phụ đề / Lồng tiếng / Thuyết minh) ───────────────
+const SERVER_VERSION_LABELS = {
+  1: 'Vietsub',
+  2: 'Lồng tiếng',
+  3: 'Thuyết minh giọng Bắc',
+  4: 'Thuyết minh giọng Nam'
+};
+const SERVER_NAME_TO_VERSION = {
+  'phụ đề': 1,
+  'phu de': 1,
+  'vietsub': 1,
+  'lồng tiếng': 2,
+  'long tieng': 2,
+  'thuyết minh giọng bắc': 3,
+  'thuyết minh giọng nam': 4,
+  'thuyết minh': 3
+};
+function resolveServerVersion(serverName, fallbackVersion = 1) {
+  const key = String(serverName || '').trim().toLowerCase();
+  if (SERVER_NAME_TO_VERSION[key]) return SERVER_NAME_TO_VERSION[key];
+  if (key.includes('lồng tiếng')) return 2;
+  if (key.includes('phụ đề') || key.includes('vietsub')) return 1;
+  if (key.includes('giọng bắc')) return 3;
+  if (key.includes('giọng nam')) return 4;
+  return fallbackVersion;
+}
+function getServerVersionLabel(version) {
+  return SERVER_VERSION_LABELS[version] || `Server ${version}`;
 }
 
 async function decryptAesGcmM3u8(rawM3u8, keyStr = DEFAULT_AES_KEY) {
@@ -589,7 +598,7 @@ function extractItemBackdrop(item) {
 function normalizeImageUrl(path, size = '300-0', workerBase = '') {
   let targetUrl = '';
   if (!path || typeof path !== 'string') {
-    targetUrl = 'https://rophim.stream/images/logo.svg';
+    targetUrl = 'https://www.rophim.dev/images/logo.svg';
   } else if (path.startsWith('http://') || path.startsWith('https://')) {
     targetUrl = path;
   } else if (path.length < 36 && path.startsWith('/')) {
@@ -1021,8 +1030,8 @@ async function resolveImdbToRoPhim(arg1, arg2, arg3, arg4) {
         const sRes = await fetch(`${BASE_API}/movie/filterV2?q=${encodeURIComponent(q)}&limit=10`, {
           headers: {
             'User-Agent': BROWSER_UA,
-            'Referer': 'https://rophim.stream/',
-            'Origin': 'https://rophim.stream'
+            'Referer': 'https://www.rophim.dev/',
+            'Origin': 'https://www.rophim.dev'
           }
         });
         if (sRes.ok) {
@@ -1080,8 +1089,8 @@ async function resolveTitleToRoPhim(title, type = 'series') {
     const sRes = await fetch(`${BASE_API}/movie/filterV2?q=${encodeURIComponent(cleanTitle)}&limit=5`, {
       headers: {
         'User-Agent': BROWSER_UA,
-        'Referer': 'https://rophim.stream/',
-        'Origin': 'https://rophim.stream'
+        'Referer': 'https://www.rophim.dev/',
+        'Origin': 'https://www.rophim.dev'
       }
     });
     if (sRes.ok) {
@@ -1098,17 +1107,18 @@ async function resolveTitleToRoPhim(title, type = 'series') {
 }
 
 // ── RoPhim Stream Decryption Resolver ─────────────────────────────────────────
-async function resolveMovieStreams(movieId, season = 1, episode = 1) {
+async function resolveMovieStreams(movieId, season = 1, episode = 1, version = 1) {
   const cleanId = extractMovieId(movieId);
   if (!cleanId) throw new Error('ID phim không hợp lệ');
+  const requestedVersion = parseInt(version, 10) || 1;
 
   // Bước 1: Lấy player embed URL
   const linkApiUrl = `${BASE_API}/player/getLink?movie_id=${cleanId}`;
   const linkRes = await fetch(linkApiUrl, {
     headers: {
       'User-Agent': BROWSER_UA,
-      'Referer': 'https://rophim.stream/',
-      'Origin': 'https://rophim.stream'
+      'Referer': `${SITE_BASE}/`,
+      'Origin': SITE_BASE
     }
   });
   if (!linkRes.ok) throw new Error(`Lỗi getLink: ${linkRes.status}`);
@@ -1118,7 +1128,7 @@ async function resolveMovieStreams(movieId, season = 1, episode = 1) {
   }
 
   const embedUrlObj = new URL(linkJson.result);
-  embedUrlObj.searchParams.set('version', '1');
+  embedUrlObj.searchParams.set('version', String(requestedVersion));
   if (season) embedUrlObj.searchParams.set('season', String(season));
   if (episode) embedUrlObj.searchParams.set('episode', String(episode));
   const embedUrl = embedUrlObj.toString();
@@ -1127,8 +1137,8 @@ async function resolveMovieStreams(movieId, season = 1, episode = 1) {
   const embedRes = await fetch(embedUrl, {
     headers: {
       'User-Agent': BROWSER_UA,
-      'Referer': 'https://rophim.stream/',
-      'Origin': 'https://rophim.stream'
+      'Referer': `${SITE_BASE}/`,
+      'Origin': SITE_BASE
     }
   });
   if (!embedRes.ok) throw new Error(`Lỗi tải embed HTML: ${embedRes.status}`);
@@ -1191,12 +1201,28 @@ async function resolveMovieStreams(movieId, season = 1, episode = 1) {
     };
   }
 
+  const resolvedVersion = resolveServerVersion(config.episode.server, requestedVersion);
+  const otherServers = Array.isArray(config.otherServers)
+    ? config.otherServers
+        .filter(s => s && s.id !== undefined && s.id !== null)
+        .map(s => ({
+          id: parseInt(s.id, 10) || 0,
+          server: s.server || '',
+          version: resolveServerVersion(s.server, parseInt(s.id, 10) || 0),
+          link: s.link || ''
+        }))
+        .filter(s => s.version >= 1)
+    : [];
+
   return {
     movieId: cleanId,
     rawMasterUrl,
     decryptedMaster,
     episode: config.episode,
     slugMovie: config.slugMovie || '',
+    version: resolvedVersion,
+    serverName: getServerVersionLabel(resolvedVersion),
+    otherServers,
     variants: parsed.variants,
     audios: parsed.audios,
     subtitles: parsed.subtitles,
@@ -1925,10 +1951,10 @@ function getDirectStreamLandingHtml(baseUrl) {
 '    <div class="card">\n' +
 '      <div class="card-title">🎬 Trình Trích Xuất Direct Playable Link</div>\n' +
 '      <p style="font-size: 14px; color: var(--text-muted); margin-bottom: 12px;">\n' +
-'        Nhập URL hoặc Movie ID từ rophim.stream (ví dụ: <code>bao-dong-mayday.EgZK2KWx</code> hoặc <code>AzVlNjg2</code>):\n' +
+'        Nhập URL hoặc Movie ID từ www.rophim.dev (ví dụ: <code>bao-dong-mayday.EgZK2KWx</code> hoặc <code>AzVlNjg2</code>):\n' +
 '      </p>\n' +
 '      <div class="input-group">\n' +
-'        <input type="text" id="movieInput" placeholder="https://rophim.stream/xem-phim/bao-dong-mayday.EgZK2KWx" value="EgZK2KWx"/>\n' +
+'        <input type="text" id="movieInput" placeholder="https://www.rophim.dev/xem-phim/bao-dong-mayday.EgZK2KWx" value="EgZK2KWx"/>\n' +
 '        <input type="text" id="epInput" placeholder="Tập" style="max-width: 90px;" value="1"/>\n' +
 '        <select id="qualityInput" style="background:#0d0f18; border:1px solid var(--border); border-radius:10px; color:#fff; padding:12px; outline:none; font-weight:600;">\n' +
 '          <option value="4k">🔥 4K Ultra HD [Direct]</option>\n' +
@@ -2180,7 +2206,7 @@ export default {
 
         const parts = activeSubPath.replace(/^\/catalog\//, '').replace(/\.json$/i, '').split('/');
         const type = parts[0] || 'movie';
-        const catId = parts[1] || 'rophim_hot';
+        const catId = parts[1] || (type === 'series' ? 'rophim_series' : 'rophim_movies');
         const extraStr = parts[2] || '';
 
         const searchParams = new URLSearchParams(extraStr.replace(/\+/g, '%20'));
@@ -2188,6 +2214,7 @@ export default {
         const genre = searchParams.get('genre') || url.searchParams.get('genre');
         const skip = parseInt(searchParams.get('skip') || url.searchParams.get('skip') || '0', 10);
         const page = Math.floor(skip / 20) + 1;
+        const isSeriesCatalog = catId === 'rophim_series' || type === 'series';
 
         try {
           let apiUrl = '';
@@ -2196,35 +2223,21 @@ export default {
           const genreParams = genreInfo ? `&category=${encodeURIComponent(genreInfo.slug)}&genres=${encodeURIComponent(genreInfo.id)}` : '';
 
           if (searchQuery) {
-            if (type === 'movie' || catId === 'rophim_movies' || catId === 'rophim_cinema') {
-              sType = '&type=1';
-            } else if (type === 'series' || catId === 'rophim_series' || catId === 'rophim_anime') {
-              sType = '&type=2';
-            }
+            sType = isSeriesCatalog ? '&type=2' : '&type=1';
             apiUrl = `${BASE_API}/movie/filterV2?q=${encodeURIComponent(searchQuery)}&page=${page}&limit=20${sType}${genreParams}`;
-          } else if (catId === 'rophim_hot') {
-            if (genreParams) {
-              apiUrl = `${BASE_API}/movie/filterV2?sort=view&page=${page}&limit=20${genreParams}`;
-            } else if (page === 1) {
-              apiUrl = `${BASE_API}/movie/hot?page=1`;
-            } else {
-              apiUrl = `${BASE_API}/movie/filterV2?sort=view&page=${page}&limit=20`;
-            }
-          } else if (catId === 'rophim_cinema') {
-            apiUrl = `${BASE_API}/movie/filterV2?is_shown_in_theater=1&page=${page}&limit=20${genreParams}`;
-          } else if (catId === 'rophim_anime') {
-            apiUrl = `${BASE_API}/movie/filterV2?genres=${genreInfo ? encodeURIComponent(genreInfo.id) : 'QyXNlerW'}&page=${page}&limit=20`;
-          } else if (catId === 'rophim_series' || type === 'series') {
-            apiUrl = `${BASE_API}/movie/filterV2?type=2&page=${page}&limit=20${genreParams}`;
+          } else if (isSeriesCatalog) {
+            // Trang phim bộ: https://www.rophim.dev/phim-bo
+            apiUrl = `${BASE_API}/movie/filterV2?type=2&sort=release_date&page=${page}&limit=20${genreParams}`;
           } else {
-            apiUrl = `${BASE_API}/movie/filterV2?type=1&page=${page}&limit=20${genreParams}`;
+            // Trang phim lẻ: https://www.rophim.dev/phim-le
+            apiUrl = `${BASE_API}/movie/filterV2?type=1&sort=release_date&page=${page}&limit=20${genreParams}`;
           }
 
           const res = await fetch(apiUrl, {
             headers: {
               'User-Agent': BROWSER_UA,
-              'Referer': 'https://rophim.stream/',
-              'Origin': 'https://rophim.stream'
+              'Referer': 'https://www.rophim.dev/',
+              'Origin': 'https://www.rophim.dev'
             }
           });
 
@@ -2241,7 +2254,7 @@ export default {
             try {
               const apiKey = getTmdbApiKey();
               if (apiKey) {
-              const tmdbSearchType = (type === 'series' || catId === 'rophim_series' || catId === 'rophim_anime') ? 'tv' : 'multi';
+              const tmdbSearchType = isSeriesCatalog ? 'tv' : 'multi';
               const tmdbSearchUrl = `https://api.themoviedb.org/3/search/${tmdbSearchType}?api_key=${apiKey}&query=${encodeURIComponent(searchQuery)}&language=vi-VN`;
               const tRes = await fetch(tmdbSearchUrl, { headers: { 'User-Agent': BROWSER_UA } });
               if (tRes.ok) {
@@ -2260,8 +2273,8 @@ export default {
                   const fbRes = await fetch(fbUrl, {
                     headers: {
                       'User-Agent': BROWSER_UA,
-                      'Referer': 'https://rophim.stream/',
-                      'Origin': 'https://rophim.stream'
+                      'Referer': 'https://www.rophim.dev/',
+                      'Origin': 'https://www.rophim.dev'
                     }
                   });
                   if (fbRes.ok) {
@@ -2284,7 +2297,7 @@ export default {
           const posterPrefix = `${origin}/poster?url=`;
           const metas = items.map(m => {
             const movieId = m.public_id || m._id;
-            const isSeries = m.type === 2 || m.typeMovie === 'series' || type === 'series' || catId === 'rophim_series' || catId === 'rophim_anime';
+            const isSeries = m.type === 2 || m.typeMovie === 'series' || type === 'series' || catId === 'rophim_series';
             const rawPoster = normalizeImageUrl(extractItemPoster(m), '300-0');
             const rawBackdrop = normalizeImageUrl(extractItemBackdrop(m), '1280-0');
 
@@ -2351,8 +2364,8 @@ export default {
           const detailRes = await fetch(`${BASE_API}/movie/detail/${movieId}`, {
             headers: {
               'User-Agent': BROWSER_UA,
-              'Referer': 'https://rophim.stream/',
-              'Origin': 'https://rophim.stream'
+              'Referer': 'https://www.rophim.dev/',
+              'Origin': 'https://www.rophim.dev'
             }
           });
           if (!detailRes.ok) return jsonResponse({ meta: null });
@@ -2383,8 +2396,8 @@ export default {
               const seasonsRes = await fetch(`${BASE_API}/movie/seasons?mId=${movieId}`, {
                 headers: {
                   'User-Agent': BROWSER_UA,
-                  'Referer': 'https://rophim.stream/',
-                  'Origin': 'https://rophim.stream'
+                  'Referer': 'https://www.rophim.dev/',
+                  'Origin': 'https://www.rophim.dev'
                 }
               });
               if (seasonsRes.ok) {
@@ -2513,63 +2526,85 @@ export default {
         if (!movieId) return jsonResponse({ streams: [] });
 
         try {
-          const resolved = await resolveMovieStreams(movieId, season, episode);
+          // Lấy server Vietsub (version 1) làm mặc định, sau đó gom thêm mọi server khác
+          // (Lồng tiếng / Thuyết minh) từ otherServers của embed RoPhim.
+          const primary = await resolveMovieStreams(movieId, season, episode, 1);
           const streams = [];
-          const titlePrefix = resolved.episode?.name ? `Tập ${resolved.episode.name}` : (resolved.slugMovie || 'RoPhim');
+          const titlePrefix = primary.episode?.name ? `Tập ${primary.episode.name}` : (primary.slugMovie || 'RoPhim');
 
           // Sinh chữ ký số tạm thời (TTL 4 giờ = 14,400s)
           const exp = Math.floor(Date.now() / 1000) + STREAM_TTL;
-          const sig4k = resolved.variant4k ? await generateStreamSig(movieId, season, episode, '4k', exp, hmacSecret) : null;
-          const sig1080p = resolved.variant1080p ? await generateStreamSig(movieId, season, episode, '1080p', exp, hmacSecret) : null;
+          const sig4k = await generateStreamSig(movieId, season, episode, '4k', exp, hmacSecret);
+          const sig1080p = await generateStreamSig(movieId, season, episode, '1080p', exp, hmacSecret);
           const sigMaster = await generateStreamSig(movieId, season, episode, 'master', exp, hmacSecret);
 
-          // Luồng 1: 4K Ultra HD
-          if (resolved.variant4k) {
-            const v = resolved.variant4k;
-            const playUrl = reqToken
-              ? `${workerBase}/stream/play/${movieId}/${season}/${episode}/4k/playlist.m3u8?exp=${exp}&sig=${sig4k}&token=${reqToken}`
-              : `${workerBase}/stream/play/${movieId}/${season}/${episode}/4k/playlist.m3u8`;
+          const serverMap = new Map();
+          if (primary.version) serverMap.set(primary.version, primary);
+          const pendingVersions = [];
+          for (const other of (primary.otherServers || [])) {
+            const vid = parseInt(other.version || other.id, 10) || 0;
+            if (vid >= 1 && vid <= 4 && !serverMap.has(vid) && !pendingVersions.includes(vid)) {
+              pendingVersions.push(vid);
+            }
+          }
+          const extraResults = await Promise.all(pendingVersions.map(async (vid) => {
+            try { return await resolveMovieStreams(movieId, season, episode, vid); }
+            catch (err) { console.warn(`[Stream Server v${vid}]`, err.message); return null; }
+          }));
+          for (const extra of extraResults) {
+            if (extra && extra.version && !serverMap.has(extra.version)) serverMap.set(extra.version, extra);
+          }
+          const serverEntries = Array.from(serverMap.entries()).sort((a, b) => a[0] - b[0]);
+
+          const buildPlayUrl = (ver, qualitySlug, sig) => {
+            const params = [];
+            if (reqToken) params.push(`exp=${exp}`, `sig=${sig}`, `token=${reqToken}`);
+            params.push(`ver=${ver}`);
+            return `${workerBase}/stream/play/${movieId}/${season}/${episode}/${qualitySlug}/playlist.m3u8?${params.join('&')}`;
+          };
+
+          for (const [ver, resolved] of serverEntries) {
+            const serverLabel = getServerVersionLabel(ver);
+
+            // Luồng 4K Ultra HD
+            if (resolved.variant4k) {
+              const v = resolved.variant4k;
+              streams.push({
+                name: `RoPhim · ${serverLabel} · 4K Ultra HD [Direct]`,
+                title: `🔥 [${serverLabel} · 4K UHD Direct] ${titlePrefix} [${v.resolution || '4K'}] + Multi-Audio\n📊 Bitrate: ${v.bitrateMbps || ''} Mbps · AAC Audio · Direct Decrypted`,
+                url: buildPlayUrl(ver, '4k', sig4k),
+                behaviorHints: { notWebReady: false, bingeGroup: `rophim-${movieId}-v${ver}` }
+              });
+            }
+
+            // Luồng 1080p Full HD
+            if (resolved.variant1080p) {
+              const v = resolved.variant1080p;
+              streams.push({
+                name: `RoPhim · ${serverLabel} · 1080p Full HD [Direct]`,
+                title: `⭐ [${serverLabel} · 1080p FHD Direct] ${titlePrefix} [${v.resolution || '1080p'}] + Multi-Audio\n📊 Bitrate: ${v.bitrateMbps || ''} Mbps · AAC Audio · Direct Decrypted`,
+                url: buildPlayUrl(ver, '1080p', sig1080p),
+                behaviorHints: { notWebReady: false, bingeGroup: `rophim-${movieId}-v${ver}` }
+              });
+            }
+
+            // Luồng Auto HLS [Adaptive]
             streams.push({
-              name: 'RoPhim · 4K Ultra HD [Direct]',
-              title: `🔥 [4K UHD Direct] ${titlePrefix} [${v.resolution || '4K'}] + Multi-Audio\n📊 Bitrate: ${v.bitrateMbps || ''} Mbps · AAC Audio · Direct Decrypted`,
-              url: playUrl,
-              behaviorHints: { notWebReady: false, bingeGroup: `rophim-${movieId}` }
+              name: `RoPhim · ${serverLabel} · Auto HLS [Adaptive]`,
+              title: `🎬 [${serverLabel} · Auto Adaptive] ${titlePrefix}\n⚡ Tự động chọn chất lượng (4K/1080p/720p/480p) + Multi-Audio`,
+              url: buildPlayUrl(ver, 'master', sigMaster),
+              behaviorHints: { notWebReady: false, bingeGroup: `rophim-${movieId}-v${ver}` }
             });
           }
-
-          // Luồng 2: 1080p Full HD
-          if (resolved.variant1080p) {
-            const v = resolved.variant1080p;
-            const playUrl = reqToken
-              ? `${workerBase}/stream/play/${movieId}/${season}/${episode}/1080p/playlist.m3u8?exp=${exp}&sig=${sig1080p}&token=${reqToken}`
-              : `${workerBase}/stream/play/${movieId}/${season}/${episode}/1080p/playlist.m3u8`;
-            streams.push({
-              name: 'RoPhim · 1080p Full HD [Direct]',
-              title: `⭐ [1080p FHD Direct] ${titlePrefix} [${v.resolution || '1080p'}] + Multi-Audio\n📊 Bitrate: ${v.bitrateMbps || ''} Mbps · AAC Audio · Direct Decrypted`,
-              url: playUrl,
-              behaviorHints: { notWebReady: false, bingeGroup: `rophim-${movieId}` }
-            });
-          }
-
-          // Luồng 3: Auto HLS [Adaptive]
-          const masterPlayUrl = reqToken
-            ? `${workerBase}/stream/play/${movieId}/${season}/${episode}/master/playlist.m3u8?exp=${exp}&sig=${sigMaster}&token=${reqToken}`
-            : `${workerBase}/stream/play/${movieId}/${season}/${episode}/master/playlist.m3u8`;
-          streams.push({
-            name: 'RoPhim · Auto HLS [Adaptive]',
-            title: `🎬 [Auto Adaptive] ${titlePrefix}\n⚡ Tự động chọn chất lượng (4K/1080p/720p/480p) + Multi-Audio`,
-            url: masterPlayUrl,
-            behaviorHints: { notWebReady: false, bingeGroup: `rophim-${movieId}` }
-          });
 
           // Gắn kèm danh sách phụ đề có chữ ký bảo vệ
-          if (resolved.subtitles && resolved.subtitles.length > 0) {
+          if (primary.subtitles && primary.subtitles.length > 0) {
             const formattedSubs = [];
             let viSub = null;
             const subSignParams = reqToken ? `&exp=${exp}&sig=${sigMaster}&token=${reqToken}&mid=${movieId}&s=${season}&ep=${episode}&q=master` : '';
 
-            for (let idx = 0; idx < resolved.subtitles.length; idx++) {
-              const s = resolved.subtitles[idx];
+            for (let idx = 0; idx < primary.subtitles.length; idx++) {
+              const s = primary.subtitles[idx];
               const isVi = (s.lang === 'vi' || s.lang === 'vie' || (s.name && s.name.toLowerCase().includes('việt')));
               const subObj = {
                 id: isVi ? 'vi' : (s.lang || `sub_${idx}`),
@@ -2705,6 +2740,7 @@ export default {
       let season = parseInt(parts[1] || '1', 10) || 1;
       let episode = parseInt(parts[2] || '1', 10) || 1;
       let quality = (parts[3] || url.searchParams.get('quality') || 'master').toLowerCase();
+      const ver = parseInt(url.searchParams.get('ver') || '1', 10) || 1;
 
       const exp = url.searchParams.get('exp');
       const sig = url.searchParams.get('sig');
@@ -2725,7 +2761,7 @@ export default {
       movieId = extractMovieId(movieId);
 
       try {
-        const streamData = await resolveMovieStreams(movieId, season, episode);
+        const streamData = await resolveMovieStreams(movieId, season, episode, ver);
         const signContext = { exp, sig, token: masterToken, movieId, season, episode, quality };
 
         if (quality === '4k' || quality === 'uhd' || quality === '2160p') {
@@ -2963,8 +2999,8 @@ async function handlePosterProxy(request, targetUrl) {
   try {
     const upstreamHeaders = {
       'User-Agent': BROWSER_UA,
-      'Referer': 'https://rophim.stream/',
-      'Origin': 'https://rophim.stream',
+      'Referer': 'https://www.rophim.dev/',
+      'Origin': 'https://www.rophim.dev',
       'Accept': 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8'
     };
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Smoke test end-to-end cho RoPhim Worker.
+ * Smoke test end-to-end cho RoPhim Worker (www.rophim.dev).
  * Cách dùng: node scripts/smoke-test.mjs https://rophim.<subdomain>.workers.dev
  */
 const BASE = (process.argv[2] || '').replace(/\/+$/, '');
@@ -53,70 +53,91 @@ async function resolvePlayback(playUrl) {
   let j = {}; try { j = JSON.parse(text); } catch {}
   check('health', res.status === 200 && j.status === 'ok', `status=${res.status}`);
 }
-// 2. manifest
+// 2. manifest: đúng 2 catalog (phim lẻ + phim bộ)
 {
   const { res, text } = await get('/manifest.json');
   let j = {}; try { j = JSON.parse(text); } catch {}
-  check('manifest', res.status === 200 && j.id && Array.isArray(j.catalogs) && j.resources?.includes('stream'), `id=${j.id} catalogs=${j.catalogs?.length}`);
+  const cats = Array.isArray(j.catalogs) ? j.catalogs : [];
+  const ok = res.status === 200 && cats.length === 2 &&
+    cats.some(c => c.type === 'movie' && c.id === 'rophim_movies') &&
+    cats.some(c => c.type === 'series' && c.id === 'rophim_series') &&
+    j.resources?.includes('stream');
+  check('manifest', ok, `id=${j.id} catalogs=${cats.map(c => c.type + ':' + c.id).join(',')}`);
 }
-// 3. catalog + search
+// 3. catalog + search (2 catalog: phim lẻ & phim bộ)
 {
-  const { res, text } = await get('/catalog/movie/rophim_hot.json');
+  const { res, text } = await get('/catalog/movie/rophim_movies.json');
   let j = {}; try { j = JSON.parse(text); } catch {}
-  check('catalog rophim_hot', res.status === 200 && Array.isArray(j.metas) && j.metas.length > 0, `metas=${j.metas?.length}`);
+  const metas = j.metas || [];
+  check('catalog phim lẻ', res.status === 200 && metas.length > 0 && metas.every(m => m.type === 'movie'), `metas=${metas.length} first=${metas[0]?.name}`);
 }
 {
-  const { res, text } = await get('/catalog/movie/rophim_hot/search=avatar.json');
+  const { res, text } = await get('/catalog/series/rophim_series.json');
+  let j = {}; try { j = JSON.parse(text); } catch {}
+  const metas = j.metas || [];
+  check('catalog phim bộ', res.status === 200 && metas.length > 0 && metas.every(m => m.type === 'series'), `metas=${metas.length} first=${metas[0]?.name}`);
+}
+{
+  const { res, text } = await get('/catalog/movie/rophim_movies/search=avatar.json');
   let j = {}; try { j = JSON.parse(text); } catch {}
   check('catalog search avatar', res.status === 200 && j.metas?.length > 0, `metas=${j.metas?.length}`);
 }
-// 4. meta + stream (movie)
-let movieStreamUrl = null;
+// 4. meta + stream + playback (movie có cả Vietsub & Lồng tiếng)
 {
-  const { res, text } = await get('/meta/movie/rophim:2g391nzn.json');
+  const { res, text } = await get('/meta/movie/rophim:2g390jzn.json');
   let j = {}; try { j = JSON.parse(text); } catch {}
   check('meta movie', res.status === 200 && !!j.meta && j.meta.name?.length > 0, `name=${j.meta?.name}`);
 }
 {
-  const { res, text } = await get('/stream/movie/rophim:2g391nzn.json');
+  const { res, text } = await get('/stream/movie/rophim:2g390jzn.json');
   let j = {}; try { j = JSON.parse(text); } catch {}
-  check('stream movie', res.status === 200 && j.streams?.length > 0, `streams=${j.streams?.length}`);
-  if (j.streams?.[0]?.url) movieStreamUrl = j.streams[0].url;
+  const names = (j.streams || []).map(s => s.name);
+  const hasVietsub = names.some(n => n.includes('Vietsub'));
+  const hasLongTieng = names.some(n => n.includes('Lồng tiếng'));
+  check('stream movie đủ server Vietsub + Lồng tiếng', res.status === 200 && hasVietsub && hasLongTieng, `streams=${j.streams?.length} [${names.join(' | ')}]`);
+  for (const [label, needle] of [['Vietsub', 'Vietsub'], ['Lồng tiếng', 'Lồng tiếng']]) {
+    const target = (j.streams || []).find(s => s.name.includes(needle) && s.name.includes('Auto HLS')) ||
+                   (j.streams || []).find(s => s.name.includes(needle));
+    if (!target?.url) { check(`playback movie ${label}`, false, 'no stream'); continue; }
+    const r = await resolvePlayback(target.url);
+    check(`playback movie ${label} full chain`, r.ok, JSON.stringify(r));
+  }
 }
-// 5. playback full chain (movie)
-if (movieStreamUrl) {
-  const r = await resolvePlayback(movieStreamUrl);
-  check('playback movie full chain', r.ok, JSON.stringify(r));
-}
-// 6. series meta + stream + playback
+// 5. series meta + stream + playback cả 2 server
 {
-  const { res, text } = await get('/meta/series/rophim:9WwPKxzE.json');
+  const { res, text } = await get('/meta/series/rophim:9W9qrLWZ.json');
   let j = {}; try { j = JSON.parse(text); } catch {}
   check('meta series', res.status === 200 && !!j.meta && j.meta.videos?.length > 0, `name=${j.meta?.name} videos=${j.meta?.videos?.length}`);
 }
 {
-  const { res, text } = await get('/stream/series/rophim:9WwPKxzE:1:1.json');
+  const { res, text } = await get('/stream/series/rophim:9W9qrLWZ:1:1.json');
   let j = {}; try { j = JSON.parse(text); } catch {}
-  check('stream series', res.status === 200 && j.streams?.length > 0, `streams=${j.streams?.length}`);
-  if (j.streams?.[0]?.url) {
-    const r = await resolvePlayback(j.streams[0].url);
-    check('playback series full chain', r.ok, JSON.stringify(r));
+  const names = (j.streams || []).map(s => s.name);
+  const hasVietsub = names.some(n => n.includes('Vietsub'));
+  const hasLongTieng = names.some(n => n.includes('Lồng tiếng'));
+  check('stream series đủ server Vietsub + Lồng tiếng', res.status === 200 && hasVietsub && hasLongTieng, `streams=${j.streams?.length}`);
+  for (const [label, needle] of [['Vietsub', 'Vietsub'], ['Lồng tiếng', 'Lồng tiếng']]) {
+    const target = (j.streams || []).find(s => s.name.includes(needle) && s.name.includes('Auto HLS')) ||
+                   (j.streams || []).find(s => s.name.includes(needle));
+    if (!target?.url) { check(`playback series ${label}`, false, 'no stream'); continue; }
+    const r = await resolvePlayback(target.url);
+    check(`playback series ${label} full chain`, r.ok, JSON.stringify(r));
   }
 }
-// 7. subtitles
+// 6. subtitles
 {
-  const { res, text } = await get('/subtitles/movie/rophim:2g391nzn.json');
+  const { res, text } = await get('/subtitles/movie/rophim:2g390jzn.json');
   let j = null; try { j = JSON.parse(text); } catch {}
   check('subtitles movie', res.status === 200 && j && Array.isArray(j.subtitles), `subtitles=${j?.subtitles?.length}`);
 }
-// 8. SSRF shield
+// 7. SSRF shield
 {
   const { res } = await get('/stream/segment/0001.ts?url=' + encodeURIComponent('https://evil.example.com/x'));
   check('SSRF segment blocked', res.status === 403, `status=${res.status}`);
   const { res: res2 } = await get('/proxy/image?url=' + encodeURIComponent('http://127.0.0.1/secret'));
   check('SSRF image blocked', res2.status === 403, `status=${res2.status}`);
 }
-// 9. landing page
+// 8. landing page
 {
   const { res, text } = await get('/');
   check('landing page', res.status === 200 && text.includes('<html'), `bytes=${text.length}`);
