@@ -132,14 +132,16 @@ async function resolvePlayback(playUrl) {
     check(`playback series ${label} full chain`, r.ok, JSON.stringify(r));
   }
 }
-// 5a. Master HLS đã lọc bỏ 720p (áp dụng cho cả Vietsub ver=1 và Lồng tiếng ver=2)
+// 5a. Master HLS chỉ giữ 1080p trở lên: bỏ 720p/480p (áp dụng cho cả Vietsub ver=1 và Lồng tiếng ver=2)
 for (const [label, ver] of [['Vietsub', 1], ['Lồng tiếng', 2]]) {
   const { res, text } = await get(`/stream/play/2g390jzn/1/1/master/playlist.m3u8?ver=${ver}`);
   const has1080 = text.includes('RESOLUTION=1920x1080');
   const has480 = text.includes('RESOLUTION=848x480');
   const has720 = text.includes('RESOLUTION=1280x720');
-  check(`master ${label} đã bỏ 720p`, res.status === 200 && has1080 && has480 && !has720,
-    `status=${res.status} 1080=${has1080} 480=${has480} 720=${has720}`);
+  const streamInfCount = (text.match(/#EXT-X-STREAM-INF:/g) || []).length;
+  check(`master ${label} chỉ còn 1080p trở lên (bỏ 720p/480p)`,
+    res.status === 200 && has1080 && !has480 && !has720 && streamInfCount === 1,
+    `status=${res.status} 1080=${has1080} 480=${has480} 720=${has720} variants=${streamInfCount}`);
 }
 // 5b. regression: server Thuyết minh ưu tiên đầu danh sách + CDN FPT Play (chặn IP Worker 403) redirect tới master gốc và phát được fMP4
 {
@@ -153,10 +155,13 @@ for (const [label, ver] of [['Vietsub', 1], ['Lồng tiếng', 2]]) {
   if (tmAuto?.url) {
     const m = await get(tmAuto.url);
     const has720 = m.text.includes('RESOLUTION=1280x720');
-    check('master Thuyết minh đã bỏ 720p', m.res.status === 200 && m.text.includes('#EXTM3U') && !has720,
-      `status=${m.res.status} 720=${has720}`);
+    const has480 = m.text.includes('x480');
+    const has1080 = m.text.includes('1920x1080');
+    check('master Thuyết minh chỉ giữ 1080p trở lên (bỏ 720p/480p)',
+      m.res.status === 200 && m.text.includes('#EXTM3U') && has1080 && !has720 && !has480,
+      `status=${m.res.status} 1080=${has1080} 720=${has720} 480=${has480}`);
   } else {
-    check('master Thuyết minh đã bỏ 720p', false, 'no TM Auto HLS stream');
+    check('master Thuyết minh chỉ giữ 1080p trở lên (bỏ 720p/480p)', false, 'no TM Auto HLS stream');
   }
 }
 {
