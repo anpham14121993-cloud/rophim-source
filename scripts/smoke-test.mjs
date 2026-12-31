@@ -16,8 +16,9 @@ function check(name, cond, extra = '') {
   else { fail++; console.log(`FAIL ${name}${extra ? ' | ' + extra : ''}`); }
 }
 
-async function get(path, headers = {}) {
-  const res = await fetch(BASE + path, { headers: { 'User-Agent': UA, ...headers } });
+async function get(pathOrUrl, headers = {}) {
+  const target = pathOrUrl.startsWith('http') ? pathOrUrl : BASE + pathOrUrl;
+  const res = await fetch(target, { headers: { 'User-Agent': UA, ...headers }, redirect: 'follow' });
   const buf = new Uint8Array(await res.arrayBuffer());
   return { res, buf, text: new TextDecoder().decode(buf) };
 }
@@ -25,24 +26,26 @@ async function get(path, headers = {}) {
 async function resolvePlayback(playUrl) {
   let url = playUrl.startsWith('http') ? playUrl : BASE + playUrl;
   for (let depth = 0; depth < 5; depth++) {
-    const { res, buf } = await get(url.replace(BASE, ''));
+    const { res, buf } = await get(url);
     if (res.status !== 200) return { ok: false, stage: 'm3u8', status: res.status, body: new TextDecoder().decode(buf.slice(0, 120)) };
+    const finalBase = res.url || url;
     const txt = new TextDecoder().decode(buf);
     if (txt.includes('#EXT-X-STREAM-INF')) {
       const lines = txt.split('\n');
       const i = lines.findIndex(l => l.startsWith('#EXT-X-STREAM-INF'));
       const next = lines.slice(i + 1).find(l => l.trim() && !l.startsWith('#'));
-      url = new URL(next.trim(), url).toString();
+      url = new URL(next.trim(), finalBase).toString();
       continue;
     }
     const seg = txt.split('\n').find(l => l.trim() && !l.startsWith('#'));
     if (!seg) return { ok: false, stage: 'media', status: 200, body: txt.slice(0, 120) };
-    const segUrl = new URL(seg.trim(), url).toString();
-    const { res: sres, buf: sbuf } = await get(segUrl.replace(BASE, ''));
+    const segUrl = new URL(seg.trim(), finalBase).toString();
+    const { res: sres, buf: sbuf } = await get(segUrl);
     if (sres.status !== 200) return { ok: false, stage: 'segment', status: sres.status, body: new TextDecoder().decode(sbuf.slice(0, 120)) };
     const ts = sbuf[0] === 0x47 && sbuf[188] === 0x47 && sbuf[376] === 0x47;
-    const ftyp = sbuf[4] === 0x66 && sbuf[5] === 0x74 && sbuf[6] === 0x79 && sbuf[7] === 0x70;
-    return { ok: ts || ftyp, stage: 'segment', status: 200, len: sbuf.length, ts, ftyp, b0: sbuf[0], b188: sbuf[188], b376: sbuf[376], ct: sres.headers.get('content-type'), cors: sres.headers.get('access-control-allow-origin') };
+    const box = new TextDecoder().decode(sbuf.slice(4, 8));
+    const fmp4 = box === 'ftyp' || box === 'moof' || box === 'styp' || box === 'sidx';
+    return { ok: ts || fmp4, stage: 'segment', status: 200, len: sbuf.length, ts, fmp4, box, b0: sbuf[0], b188: sbuf[188], b376: sbuf[376], ct: sres.headers.get('content-type'), cors: sres.headers.get('access-control-allow-origin') };
   }
   return { ok: false, stage: 'depth' };
 }
@@ -122,6 +125,21 @@ async function resolvePlayback(playUrl) {
     if (!target?.url) { check(`playback series ${label}`, false, 'no stream'); continue; }
     const r = await resolvePlayback(target.url);
     check(`playback series ${label} full chain`, r.ok, JSON.stringify(r));
+  }
+}
+// 5b. regression: server Thuyết minh dùng CDN FPT Play (chặn IP Worker 403) phải redirect tới master gốc và phát được fMP4
+{
+  const { res, text } = await get('/stream/series/rophim:7WBEn6g6:1:1.json');
+  let j = {}; try { j = JSON.parse(text); } catch {}
+  const names = (j.streams || []).map(s => s.name);
+  const tm = (j.streams || []).find(s => s.name.includes('Thuyết minh') && s.name.includes('Auto HLS')) ||
+             (j.streams || []).find(s => s.name.includes('Thuyết minh'));
+  check('stream Nhất Âu Xuân có server Thuyết minh', res.status === 200 && !!tm, `streams=${j.streams?.length} [${names.join(' | ')}]`);
+  if (tm?.url) {
+    const r = await resolvePlayback(tm.url);
+    check('playback Nhất Âu Xuân Thuyết minh (FPT CDN redirect → fMP4)', r.ok, JSON.stringify(r));
+  } else {
+    check('playback Nhất Âu Xuân Thuyết minh (FPT CDN redirect → fMP4)', false, 'no stream');
   }
 }
 // 6. subtitles

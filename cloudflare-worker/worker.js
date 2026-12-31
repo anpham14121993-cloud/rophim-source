@@ -155,6 +155,7 @@ const ALLOWED_DOMAINS = [
   'rophim.soy',
   'www.rophim.soy',
   'static.rophim.stream',
+  'fptplay53.net',
   'v3-cinemeta.strem.io',
   'image.tmdb.org',
   'images.metahub.space',
@@ -245,6 +246,33 @@ function resolveServerVersion(serverName, fallbackVersion = 1) {
 }
 function getServerVersionLabel(version) {
   return SERVER_VERSION_LABELS[version] || `Server ${version}`;
+}
+
+// Chuẩn hoá URL media từ config embed: một số server (FPT Play / Thuyết minh)
+// trả link dạng "https:///vod.fptplay53.net/..." (thừa dấu /) khiến fetch lỗi.
+function normalizeMediaUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  let s = rawUrl.trim();
+  if (s.startsWith('//')) s = 'https:' + s;
+  s = s.replace(/^(https?:)\/\/\/+/i, '$1//');
+  s = s.replace(/^(https?:)\/(?!\/)/i, '$1//');
+  try {
+    const u = new URL(s);
+    if (u.protocol === 'http:' || u.protocol === 'https:') return u.href;
+  } catch (_) {}
+  return s;
+}
+
+// FPT Play CDN chặn IP datacenter/Cloudflare Workers (403 openresty), nhưng cho phép
+// client (trình duyệt/player) tải trực tiếp và có CORS *. Với CDN này ta redirect
+// client tới master HLS gốc thay vì proxy qua Worker.
+function isDirectOnlyCdnUrl(url) {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return /(^|\.)fptplay\d*\.net$/.test(host);
+  } catch (_) {
+    return false;
+  }
 }
 
 async function decryptAesGcmM3u8(rawM3u8, keyStr = DEFAULT_AES_KEY) {
@@ -1160,23 +1188,32 @@ async function resolveMovieStreams(movieId, season = 1, episode = 1, version = 1
     throw new Error('Config không chứa link M3U8');
   }
 
-  const rawMasterUrl = config.episode.link;
+  const rawMasterUrl = normalizeMediaUrl(config.episode.link);
+  if (!rawMasterUrl) {
+    throw new Error('Config không chứa link M3U8 hợp lệ');
+  }
+
+  const directOnly = isDirectOnlyCdnUrl(rawMasterUrl);
 
   // Bước 3: Tải Master M3U8 từ CDN và giải mã AES-256-GCM
-  let m3u8Res = await fetch(rawMasterUrl, {
-    headers: {
-      'User-Agent': BROWSER_UA,
-      'Referer': embedUrl,
-      'Origin': 'https://api.rophim.stream'
-    }
-  });
+  // (bỏ qua với CDN chặn IP Worker; client sẽ được redirect trực tiếp)
+  let m3u8Res = null;
+  if (!directOnly) {
+    m3u8Res = await fetch(rawMasterUrl, {
+      headers: {
+        'User-Agent': BROWSER_UA,
+        'Referer': embedUrl,
+        'Origin': 'https://api.rophim.stream'
+      }
+    });
+  }
 
   // Upstream WAF fallback disabled when no external worker URL is configured
 
   let decryptedMaster = '';
   let parsed = null;
 
-  if (m3u8Res.ok) {
+  if (m3u8Res && m3u8Res.ok) {
     try {
       const rawMasterText = await m3u8Res.text();
       decryptedMaster = await decryptAesGcmM3u8(rawMasterText);
@@ -1187,7 +1224,7 @@ async function resolveMovieStreams(movieId, season = 1, episode = 1, version = 1
   }
 
   if (!parsed || !parsed.variants || parsed.variants.length === 0) {
-    console.warn(`[CDN Fallback] Upstream status: ${m3u8Res.status}. Using direct synthetic master/4K/1080p fallback.`);
+    console.warn(`[CDN Fallback] Upstream status: ${m3u8Res ? m3u8Res.status : 'direct-only'}. Using direct synthetic master/4K/1080p fallback.`);
     decryptedMaster = '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=3840x2160,NAME="4K UHD"\n' + rawMasterUrl;
     parsed = {
       variants: [
@@ -1209,7 +1246,7 @@ async function resolveMovieStreams(movieId, season = 1, episode = 1, version = 1
           id: parseInt(s.id, 10) || 0,
           server: s.server || '',
           version: resolveServerVersion(s.server, parseInt(s.id, 10) || 0),
-          link: s.link || ''
+          link: normalizeMediaUrl(s.link || '')
         }))
         .filter(s => s.version >= 1)
     : [];
@@ -1222,6 +1259,7 @@ async function resolveMovieStreams(movieId, season = 1, episode = 1, version = 1
     slugMovie: config.slugMovie || '',
     version: resolvedVersion,
     serverName: getServerVersionLabel(resolvedVersion),
+    directOnly,
     otherServers,
     variants: parsed.variants,
     audios: parsed.audios,
@@ -1342,7 +1380,7 @@ function parseMasterPlaylist(masterContent, masterBaseUrl) {
 function buildTargetedMasterPlaylist(decryptedMaster, rawMasterUrl, targetVariant, workerBase, signContext = null) {
   const cleanBase = workerBase.replace(/\/+$/, '');
   const lines = (decryptedMaster || '').split(/\r?\n/);
-  const signParams = signContext ? `&exp=${signContext.exp}&sig=${encodeURIComponent(signContext.sig)}&token=${encodeURIComponent(signContext.token)}&mid=${encodeURIComponent(signContext.movieId || '')}&s=${signContext.season || 1}&ep=${signContext.episode || 1}&q=${encodeURIComponent(signContext.quality || 'master')}` : '';
+  const signParams = buildStreamSignParams(signContext);
 
   let version = '6';
   const audioLines = [];
@@ -1475,11 +1513,27 @@ function buildTargetedMasterPlaylist(decryptedMaster, rawMasterUrl, targetVarian
   return out.join('\n');
 }
 
+function buildStreamSignParams(signContext) {
+  if (!signContext || !signContext.exp || !signContext.sig) return '';
+  const parts = [
+    `exp=${encodeURIComponent(signContext.exp)}`,
+    `sig=${encodeURIComponent(signContext.sig)}`
+  ];
+  if (signContext.token) parts.push(`token=${encodeURIComponent(signContext.token)}`);
+  parts.push(
+    `mid=${encodeURIComponent(signContext.movieId || '')}`,
+    `s=${signContext.season || 1}`,
+    `ep=${signContext.episode || 1}`,
+    `q=${encodeURIComponent(signContext.quality || 'master')}`
+  );
+  return '&' + parts.join('&');
+}
+
 function rewriteM3u8(content, baseUrl, workerBase, signContext = null) {
   const lines = content.split(/\r?\n/);
   const out = [];
   const cleanBase = workerBase.replace(/\/+$/, '');
-  const signParams = signContext ? `&exp=${signContext.exp}&sig=${encodeURIComponent(signContext.sig)}&token=${encodeURIComponent(signContext.token)}&mid=${encodeURIComponent(signContext.movieId || '')}&s=${signContext.season || 1}&ep=${signContext.episode || 1}&q=${encodeURIComponent(signContext.quality || 'master')}` : '';
+  const signParams = buildStreamSignParams(signContext);
   let idx = 1;
 
   for (const line of lines) {
@@ -2567,7 +2621,7 @@ export default {
             const serverLabel = getServerVersionLabel(ver);
 
             // Luồng 4K Ultra HD
-            if (resolved.variant4k) {
+            if (!resolved.directOnly && resolved.variant4k) {
               const v = resolved.variant4k;
               streams.push({
                 name: `RoPhim · ${serverLabel} · 4K Ultra HD [Direct]`,
@@ -2578,7 +2632,7 @@ export default {
             }
 
             // Luồng 1080p Full HD
-            if (resolved.variant1080p) {
+            if (!resolved.directOnly && resolved.variant1080p) {
               const v = resolved.variant1080p;
               streams.push({
                 name: `RoPhim · ${serverLabel} · 1080p Full HD [Direct]`,
@@ -2762,7 +2816,19 @@ export default {
 
       try {
         const streamData = await resolveMovieStreams(movieId, season, episode, ver);
-        const signContext = { exp, sig, token: masterToken, movieId, season, episode, quality };
+        const signContext = { exp, sig, token: reqToken || '', movieId, season, episode, quality };
+
+        // CDN chặn IP Worker (FPT Play): redirect client tới master HLS gốc (CORS *)
+        if (streamData.directOnly && streamData.rawMasterUrl) {
+          return new Response(null, {
+            status: 302,
+            headers: {
+              ...corsHeaders(),
+              'Location': streamData.rawMasterUrl,
+              'Cache-Control': 'no-store'
+            }
+          });
+        }
 
         if (quality === '4k' || quality === 'uhd' || quality === '2160p') {
           const target = streamData.variant4k || streamData.variants[0];
@@ -2859,7 +2925,7 @@ export default {
         }
       }
 
-      const signContext = { exp, sig, token: masterToken, movieId: mid, season: s, episode: ep, quality: q };
+      const signContext = { exp, sig, token: reqToken || '', movieId: mid, season: s, episode: ep, quality: q };
       return await handleM3u8Proxy(targetUrl, workerBase, signContext);
     }
 
@@ -2936,7 +3002,7 @@ export default {
         }
       }
 
-      const signContext = { exp, sig, token: masterToken, movieId: mid, season: s, episode: ep, quality: q };
+      const signContext = { exp, sig, token: reqToken || '', movieId: mid, season: s, episode: ep, quality: q };
       return await handleAudioProxy(request, targetUrl, workerBase, signContext);
     }
 
@@ -2975,7 +3041,7 @@ export default {
         }
       }
 
-      const signContext = { exp, sig, token: masterToken, movieId: mid, season: s, episode: ep, quality: q };
+      const signContext = { exp, sig, token: reqToken || '', movieId: mid, season: s, episode: ep, quality: q };
       return await handleSubProxy(request, path, targetUrl, workerBase, signContext);
     }
 
@@ -3096,7 +3162,7 @@ async function handleSubProxy(request, path, targetUrl, workerBase, signContext 
     const reqUrl = new URL(request.url);
     const format = (reqUrl.searchParams.get('format') || (path.endsWith('.vtt') ? 'vtt' : '')).toLowerCase();
     const isPlaylistRequest = format !== 'vtt' && !path.endsWith('.vtt') && !targetUrl.includes('.vtt') && (path.includes('playlist.m3u8') || path.includes('subtitles.m3u8') || targetUrl.includes('.m3u8') || targetUrl.includes('/pl/'));
-    const signParams = signContext ? `&exp=${signContext.exp}&sig=${encodeURIComponent(signContext.sig)}&token=${encodeURIComponent(signContext.token)}&mid=${encodeURIComponent(signContext.movieId || '')}&s=${signContext.season || 1}&ep=${signContext.episode || 1}&q=${encodeURIComponent(signContext.quality || 'master')}` : '';
+    const signParams = buildStreamSignParams(signContext);
 
     if (isPlaylistRequest) {
       let vttUrl = targetUrl;
@@ -3263,6 +3329,16 @@ async function handleSegmentProxy(request, targetUrl) {
     const tsBytes = stripPngHeader(rawBytes);
     const totalLen = tsBytes.byteLength;
 
+    // Nhận diện container để trả Content-Type chuẩn cho cả MPEG-TS và fMP4 (.m4s/.mp4)
+    const isAudioTrack = /\/audio\//i.test(targetUrl);
+    const isFtypBox = totalLen >= 8 && tsBytes[4] === 0x66 && tsBytes[5] === 0x74 && tsBytes[6] === 0x79 && tsBytes[7] === 0x70;
+    const isMoofBox = totalLen >= 8 && tsBytes[4] === 0x6d && tsBytes[5] === 0x6f && tsBytes[6] === 0x6f && tsBytes[7] === 0x66;
+    const isStypBox = totalLen >= 8 && tsBytes[4] === 0x73 && tsBytes[5] === 0x74 && tsBytes[6] === 0x79 && tsBytes[7] === 0x70;
+    const isSidxBox = totalLen >= 8 && tsBytes[4] === 0x73 && tsBytes[5] === 0x69 && tsBytes[6] === 0x64 && tsBytes[7] === 0x78;
+    const segmentContentType = (isFtypBox || isMoofBox || isStypBox || isSidxBox)
+      ? (isAudioTrack ? 'audio/mp4' : 'video/mp4')
+      : 'video/mp2t';
+
     // Xử lý HTTP Range Requests chuẩn xác cho AVPlayer (macOS/iOS) & Nuvio
     const rangeHeader = request.headers.get('Range') || request.headers.get('range');
     if (rangeHeader && rangeHeader.startsWith('bytes=')) {
@@ -3288,7 +3364,7 @@ async function handleSegmentProxy(request, targetUrl) {
         status: 206,
         headers: {
           ...corsHeaders(),
-          'Content-Type': 'video/mp2t',
+          'Content-Type': segmentContentType,
           'Content-Length': String(chunk.byteLength),
           'Content-Range': `bytes ${validStart}-${validEnd}/${totalLen}`,
           'Accept-Ranges': 'bytes',
@@ -3301,7 +3377,7 @@ async function handleSegmentProxy(request, targetUrl) {
       status: 200,
       headers: {
         ...corsHeaders(),
-        'Content-Type': 'video/mp2t',
+        'Content-Type': segmentContentType,
         'Content-Length': String(totalLen),
         'Accept-Ranges': 'bytes',
         'Cache-Control': 'public, max-age=31536000, immutable'

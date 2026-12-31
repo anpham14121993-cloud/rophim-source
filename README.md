@@ -80,6 +80,7 @@ bin/cli.js                    # CLI lấy direct link
 ## Lưu ý
 
 - Nếu một số nội dung (ví dụ vài tập phim bộ) trả `403` từ CDN nguồn `canthocdn.rophim.stream`, đó là chặn phía nguồn, không phải lỗi addon.
+- Server Thuyết minh dùng CDN FPT Play (`vod.fptplay53.net`) chặn IP datacenter của Cloudflare Worker (`403`), nên addon tự `302` client tới master HLS gốc (CDN hỗ trợ CORS `*`, fMP4) để player phát trực tiếp trên thiết bị.
 - Worker chỉ phân tích header/redirect/cookie/session và JS phía client công khai để chuẩn hoá luồng phát cho player tiêu chuẩn.
 
 ## License
