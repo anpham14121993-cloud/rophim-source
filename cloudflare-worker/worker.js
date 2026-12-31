@@ -100,7 +100,7 @@ function resolveGenre(genre) {
 
 const MANIFEST = {
   id: 'community.stremio.rophim',
-  version: '1.1.0',
+  version: '1.1.1',
   name: 'RoPhim (Direct 4K)',
   description: 'Addon RoPhim Serverless 24/7 trên Cloudflare Edge (www.rophim.dev): Trích xuất Direct Link 4K UHD, 1080p FHD, đầy đủ server Vietsub & Lồng tiếng, giải mã on-the-fly phát mượt mà trên iPhone, iPad, Apple TV, Android TV, VLC, Kodi, Stremio.\n\n📢 Hỗ trợ & Thảo luận: https://t.me/addon_w08',
   logo: 'https://www.rophim.dev/images/logo.svg',
@@ -1658,7 +1658,9 @@ function corsHeaders() {
 
 function jsonResponse(data, status = 200, cacheSec = 300, extraHeaders = {}) {
   const isStreamsEmpty = Array.isArray(data?.streams) && data.streams.length === 0;
-  const effectiveCache = isStreamsEmpty ? 'no-cache, no-store, must-revalidate' : `public, max-age=${cacheSec}`;
+  const effectiveCache = (isStreamsEmpty || cacheSec <= 0)
+    ? 'no-cache, no-store, must-revalidate'
+    : `public, max-age=${cacheSec}`;
   return new Response(JSON.stringify(data), {
     status,
     headers: {
@@ -2685,6 +2687,16 @@ export default {
                 url: buildPlayUrl(ver, '1080p', sig1080p),
                 behaviorHints: { notWebReady: false, bingeGroup: `rophim-${movieId}-v${ver}` }
               });
+            } else if (resolved.directOnly) {
+              // CDN FPT Play (server Thuyết minh): không fetch được master từ Worker (403)
+              // nhưng master FPT có biến thể 1080p và client phát trực tiếp được -> vẫn
+              // cung cấp mục 1080p Full HD để đồng bộ thứ tự/chất lượng với server khác.
+              streams.push({
+                name: `RoPhim · ${serverLabel} · 1080p Full HD [Direct]`,
+                title: `⭐ [${serverLabel} · 1080p FHD Direct] ${titlePrefix} [1080p] + Multi-Audio\n🔗 CDN FPT Play · phát trực tiếp trên thiết bị (master 1080p)`,
+                url: buildPlayUrl(ver, '1080p', sig1080p),
+                behaviorHints: { notWebReady: false, bingeGroup: `rophim-${movieId}-v${ver}` }
+              });
             }
 
             // Luồng Auto HLS [Adaptive] (chỉ giữ 1080p trở lên)
@@ -2724,7 +2736,8 @@ export default {
             }
           }
 
-          return jsonResponse({ streams }, 200, 600);
+          // Không cache danh sách stream để thứ tự ưu tiên server luôn được cập nhật mới
+          return jsonResponse({ streams }, 200, 0);
         } catch (err) {
           console.error('[Stream Handler Error]', err.message);
           return jsonResponse({ streams: [] });

@@ -149,8 +149,10 @@ for (const [label, ver] of [['Vietsub', 1], ['Lồng tiếng', 2]]) {
   let j = {}; try { j = JSON.parse(text); } catch {}
   const names = (j.streams || []).map(s => s.name);
   const firstIsTm = names.length > 0 && names[0].includes('Thuyết minh');
+  const cc = res.headers.get('cache-control') || '';
   check('ưu tiên server Thuyết minh lên đầu danh sách', res.status === 200 && firstIsTm,
-    `first=${names[0] || 'none'} total=${names.length}`);
+    `first=${names[0] || 'none'} total=${names.length} cache=${cc}`);
+  check('stream list không bị cache cũ', cc.includes('no-store'), `cache-control=${cc}`);
   const tmAuto = (j.streams || []).find(s => s.name.includes('Thuyết minh') && s.name.includes('Auto HLS'));
   if (tmAuto?.url) {
     const m = await get(tmAuto.url);
@@ -170,7 +172,11 @@ for (const [label, ver] of [['Vietsub', 1], ['Lồng tiếng', 2]]) {
   const names = (j.streams || []).map(s => s.name);
   const tm = (j.streams || []).find(s => s.name.includes('Thuyết minh') && s.name.includes('Auto HLS')) ||
              (j.streams || []).find(s => s.name.includes('Thuyết minh'));
-  check('stream Nhất Âu Xuân có server Thuyết minh', res.status === 200 && !!tm, `streams=${j.streams?.length} [${names.join(' | ')}]`);
+  const firstIsTm = names.length > 0 && names[0].includes('Thuyết minh');
+  const tm1080 = names.some(n => n.includes('Thuyết minh') && n.includes('1080p Full HD'));
+  check('stream Nhất Âu Xuân có server Thuyết minh đứng đầu + mục 1080p',
+    res.status === 200 && !!tm && firstIsTm && tm1080,
+    `streams=${j.streams?.length} [${names.join(' | ')}]`);
   if (tm?.url) {
     const r = await resolvePlayback(tm.url);
     check('playback Nhất Âu Xuân Thuyết minh (FPT CDN redirect → fMP4)', r.ok, JSON.stringify(r));
