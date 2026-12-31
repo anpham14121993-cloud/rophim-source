@@ -275,6 +275,52 @@ function isDirectOnlyCdnUrl(url) {
   }
 }
 
+// Phân loại độ phân giải thực tế của biến thể HLS (không suy đoán theo bandwidth).
+function is4kResolution(width, height) {
+  return (width || 0) >= 3800 || (height || 0) >= 2000;
+}
+function is1080pResolution(width, height) {
+  if (is4kResolution(width, height)) return false;
+  return (width || 0) >= 1900 || ((height || 0) >= 1000 && (width || 0) >= 1200);
+}
+function is720pResolution(width, height) {
+  if (is4kResolution(width, height) || is1080pResolution(width, height)) return false;
+  const w = width || 0, h = height || 0;
+  return (h >= 700 && h <= 800) || (w >= 1200 && w < 1400 && h >= 500 && h < 1000);
+}
+
+// Bỏ hoàn toàn các biến thể 720p khỏi master HLS (áp dụng cho mọi server).
+// Nếu master chỉ có duy nhất 720p thì giữ nguyên để không làm hỏng luồng phát.
+function strip720pVariants(content) {
+  const raw = String(content || '');
+  const lines = raw.split(/\r?\n/);
+  const out = [];
+  let removed = 0;
+  let keptStreamInf = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (trimmed.startsWith('#EXT-X-STREAM-INF:') || trimmed.startsWith('#EXT-X-I-FRAME-STREAM-INF:')) {
+      const resMatch = trimmed.match(/RESOLUTION=(\d+)x(\d+)/i);
+      if (resMatch && is720pResolution(parseInt(resMatch[1], 10), parseInt(resMatch[2], 10))) {
+        removed++;
+        if (trimmed.startsWith('#EXT-X-STREAM-INF:')) {
+          let j = i + 1;
+          while (j < lines.length && !lines[j].trim()) j++;
+          if (j < lines.length && !lines[j].trim().startsWith('#')) i = j;
+        }
+        continue;
+      }
+      if (trimmed.startsWith('#EXT-X-STREAM-INF:')) keptStreamInf++;
+    }
+    out.push(line);
+  }
+
+  if (removed > 0 && keptStreamInf === 0) return raw;
+  return out.join('\n');
+}
+
 async function decryptAesGcmM3u8(rawM3u8, keyStr = DEFAULT_AES_KEY) {
   if (!rawM3u8 || typeof rawM3u8 !== 'string') return rawM3u8;
   if (!rawM3u8.includes('#ENC-AESGCM;iv=')) return rawM3u8;
@@ -1224,17 +1270,14 @@ async function resolveMovieStreams(movieId, season = 1, episode = 1, version = 1
   }
 
   if (!parsed || !parsed.variants || parsed.variants.length === 0) {
-    console.warn(`[CDN Fallback] Upstream status: ${m3u8Res ? m3u8Res.status : 'direct-only'}. Using direct synthetic master/4K/1080p fallback.`);
-    decryptedMaster = '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=3840x2160,NAME="4K UHD"\n' + rawMasterUrl;
+    console.warn(`[CDN Fallback] Upstream status: ${m3u8Res ? m3u8Res.status : 'direct-only'}. Using neutral master fallback (no fabricated 4K/1080p labels).`);
+    decryptedMaster = '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-STREAM-INF:BANDWIDTH=4500000\n' + rawMasterUrl;
     parsed = {
-      variants: [
-        { quality: '4K', resolution: '3840x2160', bitrateMbps: '8.0', url: rawMasterUrl },
-        { quality: '1080p', resolution: '1920x1080', bitrateMbps: '4.5', url: rawMasterUrl }
-      ],
+      variants: [],
       audios: [],
       subtitles: [],
-      variant4k: { quality: '4K', resolution: '3840x2160', bitrateMbps: '8.0', url: rawMasterUrl },
-      variant1080p: { quality: '1080p', resolution: '1920x1080', bitrateMbps: '4.5', url: rawMasterUrl }
+      variant4k: null,
+      variant1080p: null
     };
   }
 
@@ -1304,9 +1347,9 @@ function parseMasterPlaylist(masterContent, masterBaseUrl) {
           const parts = resolution.split('x');
           width = parseInt(parts[0], 10) || 0;
           height = parseInt(parts[1], 10) || 0;
-          if (width >= 3800 || height >= 1600) qualityLabel = '4K UHD';
-          else if (width >= 1900 || height >= 800) qualityLabel = '1080p FHD';
-          else if (width >= 1200 || height >= 700) qualityLabel = '720p HD';
+          if (is4kResolution(width, height)) qualityLabel = '4K UHD';
+          else if (is1080pResolution(width, height)) qualityLabel = '1080p FHD';
+          else if (is720pResolution(width, height)) qualityLabel = '720p HD';
           else qualityLabel = '480p SD';
         }
 
@@ -1348,32 +1391,18 @@ function parseMasterPlaylist(masterContent, masterBaseUrl) {
     }
   }
 
-  variants.sort((a, b) => b.bandwidth - a.bandwidth);
+  // Loại bỏ 720p khỏi danh sách biến thể (giữ lại nếu đó là chất lượng duy nhất).
+  const non720 = variants.filter(v => !is720pResolution(v.width, v.height));
+  const usableVariants = (non720.length > 0 ? non720 : variants)
+    .sort((a, b) => b.bandwidth - a.bandwidth);
 
-  let variant4k = variants.find(v => 
-    (v.width >= 3800 || v.height >= 1600) ||
-    (v.resolution && (v.resolution.startsWith('3840') || v.resolution.endsWith('2160'))) ||
-    (v.quality && v.quality.includes('4K')) ||
-    (v.bandwidth >= 8000000 && !v.quality?.includes('1080p'))
+  // Chỉ nhận đúng 4K / 1080p theo độ phân giải thực tế, không fallback gán nhãn sai.
+  const variant4k = usableVariants.find(v => is4kResolution(v.width, v.height)) || null;
+  const variant1080p = usableVariants.find(v =>
+    v !== variant4k && (is1080pResolution(v.width, v.height) || (v.width >= 1920 && v.height >= 1080))
   ) || null;
 
-  let variant1080p = variants.find(v =>
-    (v !== variant4k) && (
-      (v.quality && v.quality.includes('1080p')) ||
-      (v.width >= 1900 && v.width < 3800) ||
-      (v.height >= 800 && v.height < 1600) ||
-      (v.resolution && (v.resolution.startsWith('1920') || v.resolution.endsWith('1080')))
-    )
-  ) || null;
-
-  if (!variant4k) {
-    variant4k = variant1080p || variants[0] || null;
-    variant1080p = variants.find(v => v !== variant4k) || variants[0] || null;
-  } else if (!variant1080p) {
-    variant1080p = variants.find(v => v !== variant4k) || variants[0] || null;
-  }
-
-  return { variants, audios, subtitles, variant4k, variant1080p };
+  return { variants: usableVariants, audios, subtitles, variant4k, variant1080p };
 }
 
 
@@ -1530,7 +1559,7 @@ function buildStreamSignParams(signContext) {
 }
 
 function rewriteM3u8(content, baseUrl, workerBase, signContext = null) {
-  const lines = content.split(/\r?\n/);
+  const lines = strip720pVariants(content).split(/\r?\n/);
   const out = [];
   const cleanBase = workerBase.replace(/\/+$/, '');
   const signParams = buildStreamSignParams(signContext);
@@ -2608,7 +2637,14 @@ export default {
           for (const extra of extraResults) {
             if (extra && extra.version && !serverMap.has(extra.version)) serverMap.set(extra.version, extra);
           }
-          const serverEntries = Array.from(serverMap.entries()).sort((a, b) => a[0] - b[0]);
+          // Ưu tiên server Thuyết minh (version 3/4) lên đầu; các server còn lại giữ thứ tự cũ.
+          const isThuyetMinhServer = (v) => v === 3 || v === 4;
+          const serverEntries = Array.from(serverMap.entries()).sort((a, b) => {
+            const aTm = isThuyetMinhServer(a[0]);
+            const bTm = isThuyetMinhServer(b[0]);
+            if (aTm !== bTm) return aTm ? -1 : 1;
+            return a[0] - b[0];
+          });
 
           const buildPlayUrl = (ver, qualitySlug, sig) => {
             const params = [];
@@ -2620,8 +2656,9 @@ export default {
           for (const [ver, resolved] of serverEntries) {
             const serverLabel = getServerVersionLabel(ver);
 
-            // Luồng 4K Ultra HD
-            if (!resolved.directOnly && resolved.variant4k) {
+            // Luồng 4K Ultra HD (chỉ khi nguồn thực sự có biến thể 4K)
+            if (!resolved.directOnly && resolved.variant4k &&
+                is4kResolution(resolved.variant4k.width, resolved.variant4k.height)) {
               const v = resolved.variant4k;
               streams.push({
                 name: `RoPhim · ${serverLabel} · 4K Ultra HD [Direct]`,
@@ -2631,8 +2668,9 @@ export default {
               });
             }
 
-            // Luồng 1080p Full HD
-            if (!resolved.directOnly && resolved.variant1080p) {
+            // Luồng 1080p Full HD (chỉ khi nguồn thực sự có biến thể 1080p)
+            if (!resolved.directOnly && resolved.variant1080p &&
+                is1080pResolution(resolved.variant1080p.width, resolved.variant1080p.height)) {
               const v = resolved.variant1080p;
               streams.push({
                 name: `RoPhim · ${serverLabel} · 1080p Full HD [Direct]`,
@@ -2642,10 +2680,10 @@ export default {
               });
             }
 
-            // Luồng Auto HLS [Adaptive]
+            // Luồng Auto HLS [Adaptive] (đã lọc bỏ 720p)
             streams.push({
               name: `RoPhim · ${serverLabel} · Auto HLS [Adaptive]`,
-              title: `🎬 [${serverLabel} · Auto Adaptive] ${titlePrefix}\n⚡ Tự động chọn chất lượng (4K/1080p/720p/480p) + Multi-Audio`,
+              title: `🎬 [${serverLabel} · Auto Adaptive] ${titlePrefix}\n⚡ Tự động chọn chất lượng (4K/1080p/480p, đã bỏ 720p) + Multi-Audio`,
               url: buildPlayUrl(ver, 'master', sigMaster),
               behaviorHints: { notWebReady: false, bingeGroup: `rophim-${movieId}-v${ver}` }
             });

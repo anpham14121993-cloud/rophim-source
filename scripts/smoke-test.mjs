@@ -98,6 +98,11 @@ async function resolvePlayback(playUrl) {
   const hasVietsub = names.some(n => n.includes('Vietsub'));
   const hasLongTieng = names.some(n => n.includes('Lồng tiếng'));
   check('stream movie đủ server Vietsub + Lồng tiếng', res.status === 200 && hasVietsub && hasLongTieng, `streams=${j.streams?.length} [${names.join(' | ')}]`);
+  // Phim này nguồn tối đa 1920x1080: không được gắn nhãn 4K, không có luồng 720p
+  check('không gắn nhãn 4K/720p sai cho phim nguồn 1080p',
+    res.status === 200 && names.some(n => n.includes('1080p Full HD')) &&
+    !names.some(n => n.includes('4K')) && !names.some(n => n.includes('720p')),
+    `names=[${names.join(' | ')}]`);
   for (const [label, needle] of [['Vietsub', 'Vietsub'], ['Lồng tiếng', 'Lồng tiếng']]) {
     const target = (j.streams || []).find(s => s.name.includes(needle) && s.name.includes('Auto HLS')) ||
                    (j.streams || []).find(s => s.name.includes(needle));
@@ -127,7 +132,33 @@ async function resolvePlayback(playUrl) {
     check(`playback series ${label} full chain`, r.ok, JSON.stringify(r));
   }
 }
-// 5b. regression: server Thuyết minh dùng CDN FPT Play (chặn IP Worker 403) phải redirect tới master gốc và phát được fMP4
+// 5a. Master HLS đã lọc bỏ 720p (áp dụng cho cả Vietsub ver=1 và Lồng tiếng ver=2)
+for (const [label, ver] of [['Vietsub', 1], ['Lồng tiếng', 2]]) {
+  const { res, text } = await get(`/stream/play/2g390jzn/1/1/master/playlist.m3u8?ver=${ver}`);
+  const has1080 = text.includes('RESOLUTION=1920x1080');
+  const has480 = text.includes('RESOLUTION=848x480');
+  const has720 = text.includes('RESOLUTION=1280x720');
+  check(`master ${label} đã bỏ 720p`, res.status === 200 && has1080 && has480 && !has720,
+    `status=${res.status} 1080=${has1080} 480=${has480} 720=${has720}`);
+}
+// 5b. regression: server Thuyết minh ưu tiên đầu danh sách + CDN FPT Play (chặn IP Worker 403) redirect tới master gốc và phát được fMP4
+{
+  const { res, text } = await get('/stream/movie/rophim:QgEaokgY.json');
+  let j = {}; try { j = JSON.parse(text); } catch {}
+  const names = (j.streams || []).map(s => s.name);
+  const firstIsTm = names.length > 0 && names[0].includes('Thuyết minh');
+  check('ưu tiên server Thuyết minh lên đầu danh sách', res.status === 200 && firstIsTm,
+    `first=${names[0] || 'none'} total=${names.length}`);
+  const tmAuto = (j.streams || []).find(s => s.name.includes('Thuyết minh') && s.name.includes('Auto HLS'));
+  if (tmAuto?.url) {
+    const m = await get(tmAuto.url);
+    const has720 = m.text.includes('RESOLUTION=1280x720');
+    check('master Thuyết minh đã bỏ 720p', m.res.status === 200 && m.text.includes('#EXTM3U') && !has720,
+      `status=${m.res.status} 720=${has720}`);
+  } else {
+    check('master Thuyết minh đã bỏ 720p', false, 'no TM Auto HLS stream');
+  }
+}
 {
   const { res, text } = await get('/stream/series/rophim:7WBEn6g6:1:1.json');
   let j = {}; try { j = JSON.parse(text); } catch {}

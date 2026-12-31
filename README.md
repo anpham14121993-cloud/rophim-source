@@ -4,7 +4,8 @@ Addon Stremio (v3 protocol) chạy 24/7 trên Cloudflare Workers: catalog, meta,
 
 - Worker entry: `cloudflare-worker/worker.js` (ES module, không cần dependency)
 - Catalog đúng theo trang `www.rophim.dev`, gồm 2 catalog: **Phim Lẻ** (`rophim_movies`, type=1) và **Phim Bộ** (`rophim_series`, type=2)
-- Lấy đủ server **Vietsub** (Phụ đề) và **Lồng tiếng** (kèm Thuyết minh nếu nguồn có), tách riêng từng server/chất lượng
+- Lấy đủ server **Vietsub** (Phụ đề), **Lồng tiếng** và **Thuyết minh** (nếu nguồn có); ưu tiên hiển thị server Thuyết minh lên đầu danh sách luồng
+- Chỉ gắn nhãn **4K Ultra HD** / **1080p Full HD** theo độ phân giải thực tế của biến thể nguồn (không gán nhãn 4K cho luồng 1080p); loại bỏ chất lượng 720p khỏi master HLS ở cả Vietsub và Thuyết minh
 - Hỗ trợ cả ID `rophim:...` và IMDb `tt...` (map qua Cinemeta + tìm kiếm RoPhim)
 - Giải mã: URL obfuscation → DOM Hex XOR (`data-cfg`) → AES-256-GCM M3U8 (`#ENC-AESGCM`) → bóc 70 byte header PNG để lộ MPEG-TS
 - Proxy segment có `Range`/`206`, CORS `*`, và whitelist domain chống SSRF
@@ -20,7 +21,7 @@ Addon Stremio (v3 protocol) chạy 24/7 trên Cloudflare Workers: catalog, meta,
 | `/catalog/series/rophim_series.json` | Catalog Phim Bộ (theo trang `/phim-bo`) |
 | `/catalog/:type/:id/search=...&skip=...&genre=...json` | Tìm kiếm / lọc |
 | `/meta/:type/:id.json` | Meta phim/bộ |
-| `/stream/:type/:id.json` | Danh sách luồng: từng server Vietsub / Lồng tiếng (4K / 1080p / Auto HLS) |
+| `/stream/:type/:id.json` | Danh sách luồng: server Thuyết minh ưu tiên đầu, rồi Vietsub / Lồng tiếng (4K nếu có thật / 1080p / Auto HLS đã bỏ 720p) |
 | `/subtitles/:type/:id.json` | Danh sách phụ đề |
 | `/stream/play/:id/:season/:episode/:quality/playlist.m3u8?ver=1` | Direct playable M3U8 (`ver=1` Vietsub, `ver=2` Lồng tiếng, ...) |
 | `/stream/m3u8/...`, `/stream/segment/...`, `/stream/audio/...`, `/stream/sub/...` | Proxy nội bộ cho HLS |
